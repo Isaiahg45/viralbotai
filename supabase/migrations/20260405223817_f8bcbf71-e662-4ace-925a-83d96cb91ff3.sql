@@ -1,0 +1,1 @@
+ALTER TABLE public.processed_videos ADD COLUMN IF NOT EXISTS editor_edits jsonb DEFAULT NULL;

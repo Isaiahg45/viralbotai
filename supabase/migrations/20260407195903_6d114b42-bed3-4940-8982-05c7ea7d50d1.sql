@@ -1,0 +1,1 @@
+ALTER TABLE public.social_accounts ADD COLUMN total_posts integer NOT NULL DEFAULT 0;

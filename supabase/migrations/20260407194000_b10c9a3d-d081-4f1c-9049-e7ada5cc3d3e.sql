@@ -1,0 +1,1 @@
+ALTER TABLE public.social_accounts RENAME COLUMN total_views TO following_count;

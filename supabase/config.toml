@@ -1,0 +1,70 @@
+project_id = "zmpfoirywurigvnyoink"
+
+[functions.trim-video-cloudinary]
+verify_jwt = false
+
+[functions.process-video]
+verify_jwt = false
+
+[functions.burn-subtitles-ffmpeg]
+verify_jwt = false
+
+[functions.process-video-cloudinary]
+verify_jwt = false
+
+[functions.resend-confirmation]
+verify_jwt = false
+
+[functions.send-confirmation-email]
+verify_jwt = false
+
+[functions.create-clip]
+verify_jwt = false
+
+[functions.add-credits-admin]
+verify_jwt = true
+
+[functions.transcribe-video]
+verify_jwt = false
+
+[functions.burn-subtitles-cloudinary]
+verify_jwt = false
+
+[functions.delete-account]
+verify_jwt = false
+
+[functions.check-deleted-account]
+verify_jwt = false
+
+[functions.upgrade-subscription]
+verify_jwt = true
+
+[functions.send-welcome-email]
+verify_jwt = false
+
+[functions.send-weekly-email]
+verify_jwt = false
+
+[functions.send-payment-confirmation]
+verify_jwt = false
+
+[functions.unsubscribe]
+verify_jwt = false
+
+[functions.suggest-audio]
+verify_jwt = false
+
+[functions.bulk-generate]
+verify_jwt = false
+
+[functions.username-login]
+verify_jwt = false
+
+[functions.platform-advisor]
+verify_jwt = false
+
+[functions.create-checkout]
+verify_jwt = true
+
+[functions.cleanup-storage]
+verify_jwt = false

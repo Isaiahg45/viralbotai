@@ -1,0 +1,1 @@
+ALTER TABLE public.processed_videos ALTER COLUMN original_video_path DROP NOT NULL;
