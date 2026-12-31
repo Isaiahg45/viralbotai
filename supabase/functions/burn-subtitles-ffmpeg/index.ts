@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.2";
+import { requireVideoOwner, statusOf } from "../_shared/auth.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -13,6 +14,7 @@ serve(async (req) => {
 
   try {
     const { videoId } = await req.json();
+    await requireVideoOwner(req, videoId);
     console.log('🚀 Fast subtitle processing for video:', videoId);
     const startTime = Date.now();
 
@@ -79,7 +81,7 @@ serve(async (req) => {
     return new Response(
       JSON.stringify({ error: error.message }),
       { 
-        status: 500,
+        status: statusOf(error, 500),
         headers: { ...corsHeaders, 'Content-Type': 'application/json' }
       }
     );

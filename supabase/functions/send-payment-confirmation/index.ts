@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { Resend } from "npm:resend@4.0.0";
+import { HttpError, isServiceCall, statusOf } from "../_shared/auth.ts";
 
 const resend = new Resend(Deno.env.get("RESEND_API_KEY"));
 
@@ -174,6 +175,7 @@ serve(async (req) => {
 
   try {
     logStep("Function started");
+    if (!isServiceCall(req)) throw new HttpError(403, "Forbidden");
 
     const { email, user_name, product_id, amount, currency }: PaymentConfirmationRequest = await req.json();
     
@@ -220,7 +222,7 @@ serve(async (req) => {
     return new Response(
       JSON.stringify({ error: error.message }),
       {
-        status: 500,
+        status: statusOf(error, 500),
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       }
     );

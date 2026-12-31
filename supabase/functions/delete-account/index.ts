@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.3";
+import { requireUser, statusOf } from "../_shared/auth.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -15,12 +16,8 @@ serve(async (req) => {
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
     const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
     
-    // Get user ID from request body
-    const { user_id } = await req.json();
-    
-    if (!user_id) {
-      throw new Error("User ID is required");
-    }
+    // People can only delete their own account: the ID comes from their token.
+    const user_id = (await requireUser(req)).id;
 
     console.log("Deleting account for user:", user_id);
 
@@ -63,6 +60,23 @@ serve(async (req) => {
       console.error("Error storing deleted account:", insertError);
       // Continue with deletion even if this fails
     }
+
+    // Delete their uploaded videos. The bucket is public, so anything left
+    // behind would stay online.
+    const bucket = adminClient.storage.from("video-uploads");
+    const removeFolder = async (folder: string): Promise<void> => {
+      for (;;) {
+        const { data: items, error } = await bucket.list(folder, { limit: 1000 });
+        if (error) throw new Error("Failed to list videos: " + error.message);
+        if (!items?.length) return;
+        for (const item of items.filter((i) => i.id === null)) await removeFolder(`${folder}/${item.name}`);
+        const files = items.filter((i) => i.id !== null).map((i) => `${folder}/${i.name}`);
+        if (!files.length) return;
+        const { error: removeError } = await bucket.remove(files);
+        if (removeError) throw new Error("Failed to delete videos: " + removeError.message);
+      }
+    };
+    await removeFolder(user_id);
 
     // Delete user data from tables
     console.log("Deleting processed_videos...");
@@ -116,7 +130,7 @@ serve(async (req) => {
     console.error("Delete account error:", error);
     return new Response(
       JSON.stringify({ error: error.message }),
-      { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      { status: statusOf(error, 400), headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }
 });

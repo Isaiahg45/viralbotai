@@ -186,32 +186,46 @@ serve(async (req) => {
     let isLifetime = false;
     let hasManualSub = false;
 
-    // If no active subscription, check for lifetime (one-time) purchases
-    if (!hasActiveSub) {
-      logStep("No active subscription found, checking for lifetime purchases...");
-      
-      const checkoutSessions = await stripe.checkout.sessions.list({
-        customer: customerId,
-        status: "complete",
-        limit: 20,
-      });
+    // One-time purchases: lifetime plans and credit packs.
+    const checkoutSessions = await stripe.checkout.sessions.list({
+      customer: customerId,
+      status: "complete",
+      limit: 100,
+      expand: ["data.payment_intent.latest_charge"],
+    });
+    const refundedProducts: string[] = [];
 
-      for (const session of checkoutSessions.data) {
-        if (session.mode === "payment" && session.payment_status === "paid") {
-          const lineItems = await stripe.checkout.sessions.listLineItems(session.id, { limit: 5 });
-          for (const item of lineItems.data) {
-            const itemProductId = item.price?.product as string;
-            if (LIFETIME_PRODUCT_IDS.includes(itemProductId)) {
-              productId = itemProductId;
-              isLifetime = true;
-              subscriptionEnd = new Date("2099-12-31T23:59:59Z").toISOString();
-              logStep("Lifetime purchase found!", { productId, sessionId: session.id });
-              break;
-            }
-          }
-          if (isLifetime) break;
-        }
+    for (const checkout of checkoutSessions.data) {
+      if (checkout.mode !== "payment" || checkout.payment_status !== "paid") continue;
+      if (checkout.metadata?.user_id && checkout.metadata.user_id !== user.id) continue;
+      const refunded = (checkout.payment_intent as any)?.latest_charge?.refunded === true;
+
+      if (checkout.metadata?.is_credit_pack === "true") {
+        if (refunded) continue;
+        // Safe to repeat: the database pays out each purchase once.
+        const { error } = await supabaseClient.rpc("grant_credit_pack", {
+          p_session_id: checkout.id,
+          p_user_id: user.id,
+          p_credits: 10,
+        });
+        if (error) logStep("Could not add credit pack", { error: error.message, sessionId: checkout.id });
+        continue;
       }
+
+      if (hasActiveSub || isLifetime) continue;
+      const lineItems = await stripe.checkout.sessions.listLineItems(checkout.id, { limit: 5 });
+      const lifetimeProduct = lineItems.data
+        .map((item: any) => item.price?.product as string)
+        .find((id: string) => LIFETIME_PRODUCT_IDS.includes(id));
+      if (!lifetimeProduct) continue;
+      if (refunded) {
+        refundedProducts.push(lifetimeProduct);
+        continue;
+      }
+      productId = lifetimeProduct;
+      isLifetime = true;
+      subscriptionEnd = new Date("2099-12-31T23:59:59Z").toISOString();
+      logStep("Lifetime purchase found!", { productId, sessionId: checkout.id });
     }
 
     if (hasActiveSub) {
@@ -222,8 +236,10 @@ serve(async (req) => {
         status: subscription.status 
       });
       
-      if (subscription.current_period_end && typeof subscription.current_period_end === 'number') {
-        subscriptionEnd = new Date(subscription.current_period_end * 1000).toISOString();
+      // Newer Stripe versions keep this date on the subscription item.
+      const periodEnd = (subscription as any).current_period_end ?? (subscription.items.data[0] as any)?.current_period_end;
+      if (typeof periodEnd === 'number') {
+        subscriptionEnd = new Date(periodEnd * 1000).toISOString();
         logStep("Subscription end date calculated", { subscriptionEnd });
       }
       
@@ -297,7 +313,7 @@ serve(async (req) => {
                 method: 'POST',
                 headers: {
                   'Content-Type': 'application/json',
-                  'Authorization': `Bearer ${Deno.env.get("SUPABASE_ANON_KEY")}`,
+                  'Authorization': `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`,
                 },
                 body: JSON.stringify({
                   email: user.email,
@@ -353,7 +369,7 @@ serve(async (req) => {
                 method: 'POST',
                 headers: {
                   'Content-Type': 'application/json',
-                  'Authorization': `Bearer ${Deno.env.get("SUPABASE_ANON_KEY")}`,
+                  'Authorization': `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`,
                 },
                 body: JSON.stringify({
                   email: user.email,
@@ -381,7 +397,8 @@ serve(async (req) => {
       
       // Check if user has a manually-granted subscription in the DB before overwriting
       const manualSub = await checkManualSubscription(supabaseClient, user.id);
-      if (manualSub) {
+      // A refunded lifetime plan is still in our database, but it isn't a gift.
+      if (manualSub && !refundedProducts.includes(manualSub.product_id)) {
         productId = manualSub.product_id;
         subscriptionEnd = manualSub.subscription_end;
         hasManualSub = true;

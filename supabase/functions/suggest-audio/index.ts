@@ -1,4 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { askAI } from "../_shared/ai.ts";
+import { requireUser, statusOf, useDailyLimit } from "../_shared/auth.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -247,12 +249,10 @@ serve(async (req) => {
   }
 
   try {
+    const user = await requireUser(req);
+    await useDailyLimit(user.id, 'suggest-audio', 60);
     const { niche, title, description, transcription } = await req.json();
 
-    const OPENAI_API_KEY = Deno.env.get('OPENAI_API_KEY');
-    if (!OPENAI_API_KEY) {
-      throw new Error('OPENAI_API_KEY is not configured');
-    }
 
     console.log('Generating audio suggestions for:', { niche, title });
 
@@ -297,48 +297,10 @@ Provide 3-4 DIFFERENT song recommendations from DIFFERENT artists. Format your r
 
 IMPORTANT: Each suggestion MUST be a different song from a different artist. DO NOT repeat artists.`;
 
-    const response = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${OPENAI_API_KEY}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: 'gpt-4o-mini',
-        messages: [
+    const content = await askAI([
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt }
-        ],
-        temperature: 1.0, // Higher temperature for more randomness
-      }),
-    });
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      console.error('AI API error:', response.status, errorText);
-      
-      if (response.status === 429) {
-        return new Response(JSON.stringify({ error: 'Rate limit exceeded. Please try again later.' }), {
-          status: 429,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
-      if (response.status === 402) {
-        return new Response(JSON.stringify({ error: 'API credits exhausted. Please add credits.' }), {
-          status: 402,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
-      
-      throw new Error(`AI API error: ${response.status}`);
-    }
-
-    const data = await response.json();
-    const content = data.choices?.[0]?.message?.content;
-
-    if (!content) {
-      throw new Error('No content in AI response');
-    }
+        ], 1.0);
 
     // Parse the JSON from the response
     let suggestions;
@@ -370,7 +332,7 @@ IMPORTANT: Each suggestion MUST be a different song from a different artist. DO 
       error: error.message || 'Failed to generate audio suggestions',
       suggestions: getDefaultSuggestions('general')
     }), {
-      status: 500,
+      status: statusOf(error, 500),
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }

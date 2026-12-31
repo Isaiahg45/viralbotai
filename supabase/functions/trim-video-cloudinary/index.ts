@@ -1,4 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.57.2';
+import { HttpError, isServiceCall, statusOf } from "../_shared/auth.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -154,6 +155,8 @@ Deno.serve(async (req) => {
   try {
     console.log('🎬 Starting Cloudinary video trim process...');
     
+    // Internal step of process-video, which has already checked the user.
+    if (!isServiceCall(req)) throw new HttpError(403, "Forbidden");
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
     const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
     const cloudName = Deno.env.get('CLOUDINARY_CLOUD_NAME')!;
@@ -391,7 +394,7 @@ Deno.serve(async (req) => {
     console.error('❌ Error in trim-video-cloudinary:', error);
     return new Response(
       JSON.stringify({ success: false, error: error.message }),
-      { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 500 }
+      { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: statusOf(error, 500) }
     );
   }
 });

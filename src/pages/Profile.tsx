@@ -155,12 +155,8 @@ export default function Profile() {
 
     const { error } = await supabase
       .from("profiles")
-      .upsert({
-        id: user.id,
-        display_name: displayName,
-        username: username,
-        updated_at: new Date().toISOString(),
-      });
+      .update({ display_name: displayName, username })
+      .eq("id", user.id);
 
     if (error) {
       toast({

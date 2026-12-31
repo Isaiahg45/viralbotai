@@ -1,6 +1,7 @@
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import Stripe from "https://esm.sh/stripe@18.5.0";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.2";
+import { PRICES_ON_SALE } from "../_shared/prices.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -48,6 +49,7 @@ serve(async (req) => {
     // Get price_id from request body
     const { price_id } = await req.json();
     if (!price_id) throw new Error("price_id is required");
+    if (!PRICES_ON_SALE.includes(price_id)) throw new Error("That plan is not available.");
     logStep("Price ID received", { price_id });
 
     const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY") || "", { apiVersion: "2025-08-27.basil" });
@@ -72,6 +74,9 @@ serve(async (req) => {
     const sessionParams: any = {
       customer: customerId,
       customer_email: customerId ? undefined : user.email,
+      // Without this, Stripe makes no customer record for one-time payments, and
+      // check-subscription could never find the purchase.
+      customer_creation: isOneTime && !customerId ? "always" : undefined,
       line_items: [
         {
           price: price_id,

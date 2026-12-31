@@ -39,7 +39,24 @@ const handler = async (req: Request): Promise<Response> => {
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""
     );
 
+    // One email a minute and five a day, so nobody can flood an inbox.
+    const { data: maySend, error: limitError } = await supabaseAdmin.rpc("claim_email_slot", { p_email: email });
+    if (limitError) throw new Error(limitError.message);
+    if (!maySend) {
+      return new Response(
+        JSON.stringify({ error: "Please wait a minute before asking for another email." }),
+        { status: 429, headers: { "Content-Type": "application/json", ...corsHeaders } }
+      );
+    }
+
     // Generate a new confirmation link
+    // The link carries a sign-in token, so it may only ever point at our own sites.
+    const allowedOrigins = [
+      'https://viralbotai.app',
+      'https://www.viralbotai.app',
+    ];
+    const requestOrigin = req.headers.get('origin') ?? '';
+    const origin = allowedOrigins.includes(requestOrigin) ? requestOrigin : allowedOrigins[0];
     const redirectTo = `${origin}/email-confirmation?email=${encodeURIComponent(email)}`;
 
     const { data: linkData, error: linkError } = await supabaseAdmin.auth.admin.generateLink({
@@ -52,10 +69,11 @@ const handler = async (req: Request): Promise<Response> => {
 
     if (linkError) {
       console.error("Error generating confirmation link:", linkError);
+      // Same answer as a success, so this can't be used to look up who has an account.
       return new Response(
-        JSON.stringify({ error: linkError.message }),
+        JSON.stringify({ message: "Confirmation email sent successfully" }),
         {
-          status: 400,
+          status: 200,
           headers: { "Content-Type": "application/json", ...corsHeaders },
         }
       );

@@ -1,6 +1,7 @@
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import Stripe from "https://esm.sh/stripe@18.5.0";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.2";
+import { PRICES_ON_SALE } from "../_shared/prices.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -53,6 +54,7 @@ serve(async (req) => {
     // Get the new price_id from request body
     const { price_id: newPriceId } = await req.json();
     if (!newPriceId) throw new Error("price_id is required");
+    if (!PRICES_ON_SALE.includes(newPriceId)) throw new Error("That plan is not available.");
     logStep("New price ID received", { newPriceId });
 
     const stripe = new Stripe(stripeKey, { apiVersion: "2025-08-27.basil" });

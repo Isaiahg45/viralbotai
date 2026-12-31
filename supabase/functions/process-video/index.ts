@@ -1,19 +1,24 @@
 import "https://deno.land/x/xhr@0.1.0/mod.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { askAI } from "../_shared/ai.ts";
+import { videoSeconds } from "../_shared/duration.ts";
+import { assertOwnPath, HttpError, requireUser, statusOf } from "../_shared/auth.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-const openaiApiKey = Deno.env.get('OPENAI_API_KEY');
 const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
 const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
 
 const supabase = createClient(supabaseUrl, supabaseServiceKey);
 
 interface ProcessingRequest {
+  videoDuration?: number;
+  transcribed?: boolean;
+  bulk?: boolean;
   videoPath: string;
   renderedVideoPath?: string;
   fileName: string;
@@ -147,36 +152,17 @@ Target Audience: ${targetAudience}
 
 Generate a compelling title, description, and ${hashtagCount} hashtags for ${platform}.${transcriptionText ? ' BASE YOUR RESPONSE ON THE TRANSCRIPTION - what is actually said in the video.' : ''}`;
 
-  const response = await fetch('https://api.openai.com/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${openaiApiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      model: 'gpt-4o-mini',
-      messages: [
+  const content = await askAI([
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt }
-      ],
-      temperature: 0.7,
-    }),
-  });
+      ], 0.7);
 
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(`AI analysis failed: ${errorText}`);
-  }
-
-  const result = await response.json();
-  
   try {
-    const content = result.choices[0].message.content;
     const jsonMatch = content.match(/```json\n([\s\S]*?)\n```/) || content.match(/```\n([\s\S]*?)\n```/);
     const jsonStr = jsonMatch ? jsonMatch[1] : content;
     return JSON.parse(jsonStr);
   } catch (e) {
-    console.error('Failed to parse AI response:', result.choices[0].message.content);
+    console.error('Failed to parse AI response:', content);
     return {
       title: "Engaging Content",
       description: videoDescription || "Must-watch content!",
@@ -185,42 +171,56 @@ Generate a compelling title, description, and ${hashtagCount} hashtags for ${pla
   }
 }
 
+const PRO_PRODUCTS = [
+  'prod_Tta1SjbGOkMC9Y', 'prod_UBR6V6RBbFuU8C', 'prod_UEAKd4kTfxFQ7v',
+  'prod_TvijNGx6gZshVh', 'prod_UEAQxZzRuMKlit', 'prod_UHKnnaVa4lTO3F',
+];
+const ENTERPRISE_PRODUCTS = ['prod_Tp5QE3xtAxkWBk', 'prod_UEAKZBKFT6QnJ8'];
+
+/** The user's plan as recorded in the database, not as claimed by the browser. */
+async function getTier(userId: string): Promise<'free' | 'pro' | 'enterprise'> {
+  const { data } = await supabase
+    .from('subscription_data')
+    .select('subscribed, product_id, subscription_end')
+    .eq('user_id', userId)
+    .maybeSingle();
+  const active = data?.subscribed &&
+    (!data.subscription_end || new Date(data.subscription_end) > new Date());
+  if (!active) return 'free';
+  if (ENTERPRISE_PRODUCTS.includes(data.product_id)) return 'enterprise';
+  return PRO_PRODUCTS.includes(data.product_id) ? 'pro' : 'free';
+}
+
+/** Same prices the app shows before the user presses Generate. */
+function creditCost(seconds: number, transcribed: boolean, subtitles: boolean, bulk: boolean): number {
+  if (bulk) return transcribed ? 7 : 3;
+  const base = seconds <= 30 ? 2 : seconds <= 60 ? 4 : seconds <= 90 ? 6 : 10;
+  return base + (transcribed ? 5 : 0) + (subtitles ? 2 : 0);
+}
+
 serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
 
+  let charged: { userId: string; amount: number } | null = null;
+
   try {
+    const user = await requireUser(req);
     const requestData: ProcessingRequest = await req.json();
+    requestData.userId = user.id;
+    assertOwnPath(user.id, requestData.videoPath);
+    if (requestData.renderedVideoPath) assertOwnPath(user.id, requestData.renderedVideoPath);
+    const tier = await getTier(user.id);
+    requestData.subscriptionTier = tier;
     console.log('🚀 Processing video for user:', requestData.userId);
     console.log('📝 Transcription text provided:', requestData.transcriptionText ? 'Yes' : 'No');
     console.log('🎨 Editor edits provided:', requestData.editorEdits ? 'Yes' : 'No');
     console.log('🎞️ Rendered video path:', requestData.renderedVideoPath || 'None (legacy flow)');
     const startTime = Date.now();
     
-    // Fetch user email for tracking
-    let userEmail = '';
-    try {
-      const { data: userData, error: userError } = await supabase.auth.admin.getUserById(requestData.userId);
-      if (!userError && userData?.user?.email) {
-        userEmail = userData.user.email;
-        console.log('📧 User email:', userEmail);
-      }
-    } catch (emailErr) {
-      console.error('Error fetching user email:', emailErr);
-    }
-    
-    // Verify user has sufficient credits
-    const { data: profile, error: profileError } = await supabase
-      .from('profiles')
-      .select('credits')
-      .eq('id', requestData.userId)
-      .single();
-    
-    if (profileError || !profile) {
-      throw new Error('Failed to verify user credits');
-    }
-    
+    const userEmail = user.email ?? '';
+
     // Calculate required credits
     const parseTime = (time: string): number => {
       if (!time) return 0;
@@ -229,23 +229,37 @@ serve(async (req) => {
       return 0;
     };
     
-    let videoDuration = 60;
+    // Measure the file we are about to process. The browser's number is only a
+    // fallback for formats we can't read.
+    const { data: source } = supabase.storage
+      .from('video-uploads')
+      .getPublicUrl(requestData.renderedVideoPath || requestData.videoPath);
+    const measured = await videoSeconds(source.publicUrl);
+    const claimed = Number(requestData.videoDuration) > 0 ? Number(requestData.videoDuration) : 60;
+    const videoDuration = Math.max(1, Math.round(measured ?? claimed));
     const startSeconds = parseTime(requestData.trimStart || '0:00');
-    const endSeconds = requestData.trimEnd ? parseTime(requestData.trimEnd) : videoDuration;
+    const endSeconds = requestData.trimEnd ? Math.min(parseTime(requestData.trimEnd), videoDuration) : videoDuration;
     const trimmedDuration = endSeconds - startSeconds;
-    
-    let creditsRequired = 0;
-    if (trimmedDuration <= 30) creditsRequired = 2;
-    else if (trimmedDuration <= 60) creditsRequired = 4;
-    else if (trimmedDuration <= 90) creditsRequired = 6;
-    else creditsRequired = 10;
-    
-    if (requestData.includeSubtitles === true) creditsRequired += 2;
-    
-    if (profile.credits < creditsRequired) {
-      throw new Error(`Insufficient credits. Required: ${creditsRequired}, Available: ${profile.credits}`);
+    if (trimmedDuration <= 0) throw new HttpError(400, 'The end time must be after the start time.');
+
+    // Charge here, on the server, so a video can't be processed without paying.
+    if (tier !== 'enterprise') {
+      const cost = creditCost(
+        trimmedDuration,
+        requestData.transcribed === true || !!requestData.transcriptionText,
+        requestData.includeSubtitles === true,
+        requestData.bulk === true,
+      );
+      const { data: paid, error: creditError } = await supabase.rpc('deduct_credits', {
+        user_id: user.id,
+        amount: cost,
+        description: `Generated ${Math.round(trimmedDuration)}s clip`,
+      });
+      if (creditError) throw new Error(creditError.message);
+      if (!paid) throw new HttpError(402, `Not enough credits. This video needs ${cost}.`);
+      charged = { userId: user.id, amount: cost };
     }
-    
+
     // AI analysis using transcription if provided
     console.log('🤖 Running AI analysis...');
     if (requestData.transcriptionText) {
@@ -443,13 +457,21 @@ serve(async (req) => {
 
   } catch (error) {
     console.error('Error in process-video function:', error);
+    if (charged) {
+      const { error: refundError } = await supabase.rpc('add_credits', {
+        user_id: charged.userId,
+        amount: charged.amount,
+        description: 'Refund: video processing failed',
+      });
+      if (refundError) console.error('Refund failed:', refundError);
+    }
     return new Response(
       JSON.stringify({ 
         error: 'Video processing failed',
         details: error.message 
       }),
       {
-        status: 500,
+        status: statusOf(error, 500),
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       }
     );

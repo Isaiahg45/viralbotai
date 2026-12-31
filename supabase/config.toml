@@ -33,9 +33,6 @@ verify_jwt = false
 [functions.delete-account]
 verify_jwt = false
 
-[functions.check-deleted-account]
-verify_jwt = false
-
 [functions.upgrade-subscription]
 verify_jwt = true
 
@@ -55,9 +52,6 @@ verify_jwt = false
 verify_jwt = false
 
 [functions.bulk-generate]
-verify_jwt = false
-
-[functions.username-login]
 verify_jwt = false
 
 [functions.platform-advisor]

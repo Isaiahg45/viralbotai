@@ -132,7 +132,7 @@ const CreateVideo = () => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
   const { toast } = useToast();
-  const { user, credits, deductCredits, refreshCredits, subscriptionData, loading: authLoading } = useAuth();
+  const { user, credits, refreshCredits, subscriptionData, loading: authLoading } = useAuth();
   const { addNotification } = useNotifications();
 
   // Stable preview URL – avoids re-creating an object URL on every render (which causes flickering)
@@ -581,35 +581,6 @@ const CreateVideo = () => {
         description: "Analyzing your content...",
       });
 
-      // Calculate actual duration for description
-      let actualDuration = uploadedVideos[0].duration || 0;
-      if (trimStart || trimEnd) {
-        const parseTime = (time: string): number => {
-          if (!time) return 0;
-          const parts = time.split(':').map(p => parseInt(p) || 0);
-          if (parts.length === 2) {
-            return parts[0] * 60 + parts[1];
-          }
-          return 0;
-        };
-        const startSeconds = parseTime(trimStart);
-        const endSeconds = trimEnd ? parseTime(trimEnd) : actualDuration;
-        actualDuration = endSeconds - startSeconds;
-      }
-      
-      const description = `Generated ${Math.round(actualDuration)}s ${resolvedNiches.join(', ')} clip${enableTranscription ? ' with transcription' : ''}`;
-      const success = await deductCredits(creditsRequired, description);
-      if (!success) {
-        // Clean up uploaded file
-        await supabase.storage.from('video-uploads').remove([fileName]);
-        toast({
-          title: "Insufficient Credits",
-          description: "Please add more credits to generate clips.",
-          variant: "destructive",
-        });
-        return;
-      }
-
       setProcessingStage('generating');
       setOverallProgress(enableTranscription ? 70 : 55);
       
@@ -654,6 +625,8 @@ const CreateVideo = () => {
           targetAudience: targetAudience,
           videoDescription: videoDescription,
           transcriptionText: transcriptionText || undefined,
+          transcribed: enableTranscription,
+          videoDuration: uploadedVideos[0].duration || undefined,
           includeSubtitles: false,
           trimStart: renderedVideoPath ? undefined : trimStart || undefined,
           trimEnd: renderedVideoPath ? undefined : trimEnd || undefined,

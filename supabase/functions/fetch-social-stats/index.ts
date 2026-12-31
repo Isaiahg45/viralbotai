@@ -1,3 +1,4 @@
+import { requireUser, statusOf } from "../_shared/auth.ts";
 const _corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
@@ -9,6 +10,7 @@ Deno.serve(async (req) => {
   }
 
   try {
+    await requireUser(req);
     const { platform, username } = await req.json();
 
     if (!platform || !username) {
@@ -18,7 +20,13 @@ Deno.serve(async (req) => {
       );
     }
 
-    const cleanUsername = username.replace(/^@/, '').trim();
+    const cleanUsername = String(username).replace(/^@/, '').trim();
+    if (!/^[\w.-]{1,60}$/.test(cleanUsername)) {
+      return new Response(
+        JSON.stringify({ error: 'Invalid username' }),
+        { status: 400, headers: { ..._corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
 
     if (platform === 'tiktok') {
       const stats = await fetchTikTokStats(cleanUsername);
@@ -52,7 +60,7 @@ Deno.serve(async (req) => {
     console.error('Error fetching social stats:', error);
     return new Response(
       JSON.stringify({ error: error.message || 'Failed to fetch stats' }),
-      { status: 500, headers: { ..._corsHeaders, 'Content-Type': 'application/json' } }
+      { status: statusOf(error), headers: { ..._corsHeaders, 'Content-Type': 'application/json' } }
     );
   }
 });

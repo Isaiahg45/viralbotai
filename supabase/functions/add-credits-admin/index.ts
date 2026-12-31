@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.2";
+import { requireServiceOrAdmin, statusOf } from "../_shared/auth.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -17,31 +18,12 @@ serve(async (req) => {
   );
 
   try {
-    // Verify JWT and check if user is admin
-    const authHeader = req.headers.get("Authorization");
-    if (!authHeader) {
-      throw new Error("Missing authorization header");
-    }
-
-    const token = authHeader.replace("Bearer ", "");
-    const { data: { user }, error: authError } = await supabaseClient.auth.getUser(token);
-    
-    if (authError || !user) {
-      throw new Error("Unauthorized");
-    }
-
-    // Check if user has admin role
-    const { data: isAdmin, error: roleError } = await supabaseClient
-      .rpc('is_admin');
-    
-    if (roleError || !isAdmin) {
-      throw new Error("Forbidden: Admin access required");
-    }
+    await requireServiceOrAdmin(req);
 
     const { email, amount, description, mode = 'add' } = await req.json();
 
-    if (!email || !amount) {
-      throw new Error("Email and amount are required");
+    if (!email || !Number.isInteger(amount)) {
+      throw new Error("Email and a whole-number amount are required");
     }
 
     // Get user by email
@@ -122,7 +104,7 @@ serve(async (req) => {
       JSON.stringify({ error: error.message }),
       {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
-        status: 500,
+        status: statusOf(error, 500),
       }
     );
   }

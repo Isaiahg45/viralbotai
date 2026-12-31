@@ -1,4 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { askAI } from "../_shared/ai.ts";
+import { requireUser, statusOf, useDailyLimit } from "../_shared/auth.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -88,7 +90,7 @@ function getAudioSuggestion(analysis: { isFunny: boolean; isSerious: boolean; is
   return defaultAudios[Math.floor(Math.random() * defaultAudios.length)];
 }
 
-async function processVideo(video: VideoInput, apiKey: string, niche?: string): Promise<VideoOutput> {
+async function processVideo(video: VideoInput, niche?: string): Promise<VideoOutput> {
   try {
     const hasTranscription = video.transcription && video.transcription.length > 10;
     const hasDescription = video.description && video.description.length > 5;
@@ -117,15 +119,7 @@ async function processVideo(video: VideoInput, apiKey: string, niche?: string): 
       ? '\n\nTONE: This appears to be SERIOUS/POWERFUL content. Make the caption impactful, use strong language, and add fire/crown emojis. Keep it bold and commanding.'
       : '';
     
-    const response = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model: "gpt-4o-mini",
-        messages: [
+    const content = await askAI([
           {
             role: "system",
             content: `You are a viral social media content expert specializing in short-form video content for TikTok, Instagram Reels, and YouTube Shorts. Generate highly engaging, platform-optimized content that drives views and engagement. Always respond with valid JSON only, no markdown formatting.`
@@ -148,27 +142,7 @@ Respond ONLY with this exact JSON format:
   "title": "your title here"
 }`
           }
-        ],
-        temperature: 0.8,
-      }),
-    });
-
-    if (!response.ok) {
-      if (response.status === 429) {
-        return { fileName: video.fileName, status: 'failed', error: 'Rate limit exceeded. Please try again later.' };
-      }
-      if (response.status === 402) {
-        return { fileName: video.fileName, status: 'failed', error: 'AI credits exhausted. Please add more credits.' };
-      }
-      throw new Error(`AI request failed: ${response.status}`);
-    }
-
-    const aiResponse = await response.json();
-    const content = aiResponse.choices?.[0]?.message?.content;
-
-    if (!content) {
-      throw new Error('No content in AI response');
-    }
+        ], 0.8);
 
     // Parse the JSON response - handle potential markdown wrapping
     const cleanedContent = content.replace(/```json\n?|\n?```/g, '').trim();
@@ -199,6 +173,8 @@ serve(async (req) => {
   }
 
   try {
+    const user = await requireUser(req);
+    await useDailyLimit(user.id, 'bulk-generate', 20);
     const { videos, niche } = await req.json() as { videos: VideoInput[]; niche?: string };
 
     if (!videos || !Array.isArray(videos) || videos.length === 0) {
@@ -215,14 +191,10 @@ serve(async (req) => {
       );
     }
 
-    const OPENAI_API_KEY = Deno.env.get("OPENAI_API_KEY");
-    if (!OPENAI_API_KEY) {
-      throw new Error("OPENAI_API_KEY is not configured");
-    }
 
     // Process all videos in parallel for maximum speed
     const results = await Promise.all(
-      videos.map(video => processVideo(video, OPENAI_API_KEY, niche))
+      videos.map(video => processVideo(video, niche))
     );
 
     return new Response(
@@ -234,7 +206,7 @@ serve(async (req) => {
     console.error('Bulk generate error:', error);
     return new Response(
       JSON.stringify({ error: error instanceof Error ? error.message : 'Unknown error' }),
-      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      { status: statusOf(error, 500), headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   }
 });

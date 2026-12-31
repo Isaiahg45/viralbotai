@@ -3,6 +3,7 @@
 // - Delete original upload files for processed_videos older than 30 days
 // - Null out original_video_path on those rows
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
+import { requireServiceOrAdmin, statusOf } from "../_shared/auth.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -44,6 +45,7 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
   try {
+    await requireServiceOrAdmin(req);
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL")!,
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
@@ -123,7 +125,7 @@ Deno.serve(async (req) => {
     );
   } catch (e) {
     return new Response(JSON.stringify({ error: (e as Error).message }), {
-      status: 500,
+      status: statusOf(e),
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
