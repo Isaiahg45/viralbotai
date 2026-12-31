@@ -2,7 +2,6 @@ import React, { useState, useEffect, createContext, useContext, ReactNode } from
 import { User, Session } from '@supabase/supabase-js';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
-import { isEnterpriseTier } from '@/lib/constants';
 
 interface AuthContextType {
   user: User | null;
@@ -17,7 +16,6 @@ interface AuthContextType {
   signInWithGoogle: () => Promise<{ error: any }>;
   checkSubscription: () => Promise<void>;
   refreshCredits: () => Promise<void>;
-  deductCredits: (amount: number, description?: string) => Promise<boolean>;
   claimMonthlyCredits: () => Promise<boolean>;
   canReceiveMonthlyCredits: () => Promise<boolean>;
 }
@@ -83,7 +81,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
           console.log('[useAuth] Profile not found, creating one...');
           const { data: newProfile, error: createError } = await supabase
             .from('profiles')
-            .insert({ id: userId, credits: 15 })
+            .insert({ id: userId })
             .select()
             .single();
           
@@ -376,41 +374,6 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     await fetchProfile(user.id);
   };
 
-  const deductCredits = async (amount: number, description: string = 'Credit deduction') => {
-    if (!user) return false;
-    
-    // Enterprise users have unlimited credits - no deduction needed
-    if (isEnterpriseTier(subscriptionData?.product_id)) {
-      console.log('Enterprise user - skipping credit deduction');
-      return true;
-    }
-    
-    try {
-      const { data, error } = await supabase.rpc('deduct_credits', {
-        user_id: user.id,
-        amount: amount,
-        description: description
-      });
-
-      if (error) {
-        console.error('Error deducting credits:', error);
-        return false;
-      }
-
-      if (data) {
-        // Refresh credits after successful deduction
-        await refreshCredits();
-        return true;
-      } else {
-        // Insufficient credits
-        return false;
-      }
-    } catch (error) {
-      console.error('Unexpected error deducting credits:', error);
-      return false;
-    }
-  };
-
   const claimMonthlyCredits = async (): Promise<boolean> => {
     if (!user) return false;
     
@@ -512,7 +475,6 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       signInWithGoogle,
       checkSubscription,
       refreshCredits,
-      deductCredits,
       claimMonthlyCredits,
       canReceiveMonthlyCredits,
     }}>

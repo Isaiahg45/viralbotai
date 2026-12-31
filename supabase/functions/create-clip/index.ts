@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { assertOwnPath, requireUser, statusOf } from "../_shared/auth.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -61,7 +62,10 @@ serve(async (req) => {
   }
 
   try {
+    const user = await requireUser(req);
     const requestData: ClipRequest = await req.json();
+    requestData.userId = user.id;
+    assertOwnPath(user.id, requestData.videoPath);
     console.log('🚀 Fast clip creation for user:', requestData.userId);
     const startTime = Date.now();
     
@@ -165,7 +169,7 @@ serve(async (req) => {
         details: error.message
       }),
       {
-        status: 500,
+        status: statusOf(error, 500),
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       }
     );

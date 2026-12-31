@@ -1,6 +1,7 @@
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { Resend } from "npm:resend@4.0.0";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.2";
+import { requireServiceOrAdmin, statusOf } from "../_shared/auth.ts";
 
 const resend = new Resend(Deno.env.get("RESEND_API_KEY"));
 
@@ -138,6 +139,7 @@ serve(async (req) => {
   );
 
   try {
+    await requireServiceOrAdmin(req);
     logStep("Function started - Weekly Rate Us email batch send");
 
     let requestBody: any = {};
@@ -347,7 +349,7 @@ serve(async (req) => {
   } catch (error: any) {
     logStep("Error sending weekly emails", { error: error.message });
     return new Response(JSON.stringify({ error: error.message }), {
-      status: 500,
+      status: statusOf(error, 500),
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }

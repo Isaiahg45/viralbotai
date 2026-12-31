@@ -1,3 +1,4 @@
+import { HttpError, statusOf } from "../_shared/auth.ts";
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { Resend } from "npm:resend@4.0.0";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.2";
@@ -134,7 +135,20 @@ serve(async (req) => {
       throw new Error("Email is required");
     }
     
-    logStep("Sending welcome email", { email, user_id });
+    // Sent before the person has confirmed their email, so there is no session
+    // yet. The database lets each new address through exactly once.
+    const supabaseAdmin = createClient(
+      Deno.env.get("SUPABASE_URL") ?? "",
+      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+      { auth: { persistSession: false } },
+    );
+    const { data: allowed, error: claimError } = await supabaseAdmin.rpc("claim_welcome_email", {
+      p_email: String(email),
+    });
+    if (claimError) throw new Error(claimError.message);
+    if (!allowed) throw new HttpError(403, "Forbidden");
+
+    logStep("Sending welcome email", { user_id });
 
     // Build unsubscribe URL pointing to the app page
     const unsubscribeUrl = `https://viralbotai.app/unsubscribe?email=${encodeURIComponent(email)}`;
@@ -162,7 +176,7 @@ serve(async (req) => {
     return new Response(
       JSON.stringify({ error: error.message }),
       {
-        status: 500,
+        status: statusOf(error, 500),
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       }
     );

@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { requireVideoOwner, statusOf } from "../_shared/auth.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -47,6 +48,7 @@ serve(async (req) => {
 
   try {
     const { videoId } = await req.json();
+    await requireVideoOwner(req, videoId);
     console.log('🔥 Starting subtitle burning for video:', videoId);
 
     // Get video data from database
@@ -215,7 +217,7 @@ serve(async (req) => {
         details: error.message
       }),
       {
-        status: 500,
+        status: statusOf(error, 500),
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       }
     );

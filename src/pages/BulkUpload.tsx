@@ -110,7 +110,7 @@ const BulkUpload = () => {
   const [videoEditData, setVideoEditData] = useState<VideoEditData[]>([]);
   const [transcribeEnabled, setTranscribeEnabled] = useState(false);
   const { toast } = useToast();
-  const { user, credits, deductCredits, subscriptionData } = useAuth();
+  const { user, credits, refreshCredits, subscriptionData } = useAuth();
   const navigate = useNavigate();
 
   const CREDITS_PER_VIDEO_WITH_TRANSCRIBE = 7;
@@ -263,12 +263,12 @@ const BulkUpload = () => {
     try {
       // 1. Extract audio locally (much smaller than full video)
       let fileToUpload: Blob = video.file;
-      let filePath = `bulk-temp/${video.id}/${video.file.name}`;
+      let filePath = `${user!.id}/bulk-temp/${video.id}/${video.file.name}`;
 
       try {
         const audioBlob = await extractAudioFromVideo(video.file);
         fileToUpload = audioBlob;
-        filePath = `bulk-temp/${video.id}/audio.mp3`;
+        filePath = `${user!.id}/bulk-temp/${video.id}/audio.mp3`;
         console.log('Using extracted audio for transcription');
       } catch (extractErr) {
         console.warn('Audio extraction failed, falling back to full video:', extractErr);
@@ -364,12 +364,6 @@ const BulkUpload = () => {
     const editLookup = new Map((editData || []).map((e) => [e.id, e] as const));
 
     try {
-      // Deduct credits first
-      const deducted = await deductCredits(totalCreditsRequired, `Bulk generation for ${totalVideos} videos${transcribeEnabled ? ' with transcription' : ''}`);
-      if (!deducted) {
-        throw new Error('Failed to deduct credits');
-      }
-
       // Process each video using the SAME flow as single video creation
       const batchSize = 2; // Process 2 at a time to avoid overload
       let processedCount = 0;
@@ -468,6 +462,8 @@ const BulkUpload = () => {
                 targetAudience: 'General audience',
                 videoDescription: video.description || '',
                 transcriptionText: transcriptionText || undefined,
+                transcribed: transcribeEnabled,
+                bulk: true,
                 includeSubtitles: false,
                 trimStart: renderedVideoPath ? undefined : (edits?.trimStart || undefined),
                 trimEnd: renderedVideoPath ? undefined : (edits?.trimEnd || undefined),
@@ -558,6 +554,7 @@ const BulkUpload = () => {
         error: o.status === 'generating' || o.status === 'transcribing' || o.status === 'saving' ? 'Generation failed' : o.error
       })));
     } finally {
+      refreshCredits();
       setIsGenerating(false);
       setOverallProgress(100);
     }
@@ -582,9 +579,6 @@ const BulkUpload = () => {
     ));
 
     try {
-      const deducted = await deductCredits(CREDITS_PER_VIDEO, `Bulk retry for ${fileName}`);
-      if (!deducted) throw new Error('Failed to deduct credits');
-
       // Step 1: Upload video
       setOutputs(prev => prev.map(o => 
         o.fileName === fileName ? { ...o, progress: 15 } : o
@@ -631,6 +625,8 @@ const BulkUpload = () => {
           targetAudience: 'General audience',
           videoDescription: video.description || '',
           transcriptionText: transcriptionText || undefined,
+          transcribed: transcribeEnabled,
+          bulk: true,
           includeSubtitles: false,
           userId: user!.id,
           subscriptionTier: subscriptionData?.product_id ? 'pro' : 'free'
@@ -667,6 +663,8 @@ const BulkUpload = () => {
       setOutputs(prev => prev.map(o => 
         o.fileName === fileName ? { ...o, status: 'failed' as const, progress: 100, error: 'Retry failed' } : o
       ));
+    } finally {
+      refreshCredits();
     }
   };
 

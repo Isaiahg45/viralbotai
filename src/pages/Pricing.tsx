@@ -24,7 +24,7 @@ const ANNUAL_PRICES = {
 };
 
 const Pricing = () => {
-  const { user, session, subscriptionData, checkSubscription } = useAuth();
+  const { user, session, subscriptionData, checkSubscription, refreshCredits } = useAuth();
   const [loading, setLoading] = useState<string | null>(null);
   const [isAnnual, setIsAnnual] = useState(true);
   const { toast } = useToast();
@@ -44,9 +44,13 @@ const Pricing = () => {
     } else if (urlParams.get('credits_success') === 'true') {
       toast({
         title: "Credits Purchased!",
-        description: "10 credits have been added to your account.",
+        description: "Your 10 credits will show up in a few seconds.",
       });
       window.history.replaceState({}, '', '/pricing');
+      setTimeout(async () => {
+        await checkSubscription(); // adds the credits
+        await refreshCredits();
+      }, 2000);
     } else if (urlParams.get('canceled') === 'true') {
       toast({
         title: "Payment Canceled",
